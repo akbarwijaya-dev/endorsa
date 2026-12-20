@@ -8,7 +8,35 @@ const options=(arr,selected)=>arr.map(item=>{
   const [val,label]=Array.isArray(item)?item:[item,item]
   return `<option value="${esc(val)}" ${val==selected?'selected':''}>${esc(label)}</option>`
 }).join('')
-const roles={admin:'Administrator',loket:'Petugas Loket',bagian:'Petugas Bagian',supervisor:'Supervisor'}
+const permissionGroups=[
+  ['Dokumen',[
+    ['view','Lihat dokumen','Termasuk identitas, riwayat, dan bukti serah terima.'],
+    ['add','Tambah dokumen'],
+    ['edit','Edit dokumen','Berlaku untuk dokumen yang dibuat sendiri.'],
+    ['delete','Hapus dokumen','Berlaku untuk semua dokumen aktif.'],
+    ['status','Ubah status','Berlaku untuk dokumen yang dipegang.'],
+    ['all_docs','Perluas ke semua dokumen','Untuk izin edit, ubah status, dan serahkan yang dicentang.']
+  ]],
+  ['Serah terima dan laporan',[
+    ['send','Serahkan dokumen','Berlaku untuk dokumen yang dipegang.'],
+    ['receive','Terima atau tolak','Bisa dipilih sebagai penerima di bagian tujuan.'],
+    ['scan','Pindai kode QR'],
+    ['report','Lihat laporan dan ekspor CSV']
+  ]],
+  ['Sistem',[
+    ['users','Kelola pengguna','Tidak bisa mengatur sesama pengelola atau akun dengan izin lebih tinggi.'],
+    ['settings','Ubah pengaturan','Nama instansi dan jenis dokumen.'],
+    ['audit','Lihat log aktivitas','Termasuk riwayat dokumen yang dihapus.']
+  ]]
+]
+const permissionLabels=Object.fromEntries(permissionGroups.flatMap(([,items])=>items))
+const needsView=key=>!['view','users','settings'].includes(key)
+const roleById=id=>state.roles.find(r=>r.id===id)
+const roleName=id=>esc(roleById(id)?.name)
+const has=(key,id=state.me.role)=>roleById(id)?.permissions.includes(key)===true
+const mayAssign=r=>isAdmin() || (has('users') && r.id!=='admin' && !r.permissions.includes('users') && r.permissions.every(key=>has(key)))
+const roleOptions=roles=>roles.map(r=>[r.id,r.name])
+const allowedPage=key=>key==='dashboard' || (key==='peran'?isAdmin():has(({pengguna:'users',pengaturan:'settings',audit:'audit',laporan:'report'})[key]||'view'))
 const stages=['Diterima','Menunggu Penyerahan','Dalam Pengiriman','Diterima Bagian Tujuan','Dalam Proses','Selesai','Perlu Tindak Lanjut']
 const color={blue:'#2664f6',violet:'#8c5cf5',green:'#10b981',orange:'#f59b17',red:'#f45766'}
 const groups=[
@@ -26,6 +54,7 @@ const pages={
   riwayat:['Riwayat','History','Telusuri riwayat perpindahan dan bukti serah terima.'],
   laporan:['Laporan','ChartColumn','Filter dan unduh rekap dokumen atau riwayat perpindahan.'],
   pengguna:['Pengguna','Users','Kelola akun, peran, dan bagian petugas.'],
+  peran:['Manajemen Peran','ShieldCheck','Atur nama dan hak akses setiap peran di Endorsa.'],
   pengaturan:['Pengaturan','Settings','Atur identitas instansi dan pilihan jenis dokumen.'],
   audit:['Log Aktivitas','ClipboardList','Jejak perubahan dokumen dan aktivitas akun.']
 }
@@ -47,8 +76,9 @@ const badge=s=>{
 }
 const number=n=>n.toLocaleString('id-ID')
 const isAdmin=()=>state.me.role==='admin'
-const canAdd=()=>['loket','admin'].includes(state.me.role)
-const canSend=d=>(isAdmin() || d.holder===state.me.id) && !d.deleted && ![stages[2],stages[5]].includes(d.status)
+const canAdd=()=>has('add')
+const canHandle=d=>(has('all_docs') || d.holder===state.me.id) && !d.deleted && ![stages[2],stages[5]].includes(d.status)
+const canSend=d=>has('send') && canHandle(d)
 const inbox=()=>state.moves.filter(m=>m.state==='Menunggu' && m.recipient===state.me.id)
 const pending=()=>state.moves.filter(m=>m.state==='Menunggu')
 const countStatus=ids=>state.docs.filter(d=>ids.includes(stages.indexOf(d.status))).length
@@ -126,6 +156,7 @@ async function init() {
   if(!sessionStorage.getItem('endorsa.session')) return login()
   if(!(await api('/session')).logged) return login()
   state=await api('/state')
+  if(!state.roles) throw Error('Manajemen peran belum terpasang di server.')
   shell()
   await navigate(location.hash.slice(1)||'dashboard')
   let running=false
@@ -141,10 +172,11 @@ async function init() {
   },4000)
 }
 function shell() {
-  const nav=keys=>keys.map(k=>`<a href="#${k}" data-page="${k}">${icon(pages[k][1],20)}<span>${pages[k][0]}</span>${k==='serah'?'<b id="counter"></b>':''}</a>`).join('')
+  const nav=keys=>keys.filter(allowedPage).map(k=>`<a href="#${k}" data-page="${k}">${icon(pages[k][1],20)}<span>${pages[k][0]}</span>${k==='serah'?'<b id="counter"></b>':''}</a>`).join('')
+  const system=nav(['pengguna','peran','pengaturan',...(!has('settings')?['audit']:[])])
   app.innerHTML=`<aside>${brand}
     <nav><h3>Menu Utama</h3>${nav(['dashboard','dokumen','monitoring','serah','riwayat','laporan'])}
-      ${isAdmin()?'<h3>Sistem</h3>'+nav(['pengguna','pengaturan']):''}
+      ${system?'<h3>Sistem</h3>'+system:''}
     </nav>
     <div class="port"><img src="./port.svg" alt=""></div>
   </aside>
@@ -152,12 +184,12 @@ function shell() {
   <div class="workspace">
     <header>
       ${small('menu','Menu','Buka atau tutup menu','','navtoggle')}
-      <div class="searchbox">${icon('Search',19)}<input type="search" id="query" placeholder="Cari kode atau nama pemohon..." aria-label="Cari dokumen" autocomplete="off"><kbd>Ctrl K</kbd><div class="popup" id="results" hidden></div></div>
+      <div class="searchbox" ${has('view')?'':'hidden'}>${icon('Search',19)}<input type="search" id="query" placeholder="Cari kode atau nama pemohon..." aria-label="Cari dokumen" autocomplete="off"><kbd>Ctrl K</kbd><div class="popup" id="results" hidden></div></div>
       <div class="headTools">
-        <button class="btn scanner" data-act="scan" aria-label="Pindai QR">${icon('ScanQrCode',19)}<span>Pindai QR</span></button>
-        <div class="relative"><button type="button" class="iconbtn bell" data-act="bell" aria-label="Notifikasi">${icon('Bell',21)}<i></i></button><div id="alerts" class="popup" hidden></div></div>
-        <div class="relative profile"><button data-act="account"><span class="avatar">${initials(state.me.name)}</span><span class="user">${esc(state.me.name)}<small>${roles[state.me.role]}</small></span>${icon('ChevronDown',16)}</button>
-        <div id="account" class="popup" hidden><strong>${esc(state.me.name)}</strong><small>${esc(state.me.dept)} · ${roles[state.me.role]}</small>
+        <button ${has('scan')?'':'hidden'} class="btn scanner" data-act="scan" aria-label="Pindai QR">${icon('ScanQrCode',19)}<span>Pindai QR</span></button>
+        <div class="relative" ${has('view')?'':'hidden'}><button type="button" class="iconbtn bell" data-act="bell" aria-label="Notifikasi">${icon('Bell',21)}<i></i></button><div id="alerts" class="popup" hidden></div></div>
+        <div class="relative profile"><button data-act="account"><span class="avatar">${initials(state.me.name)}</span><span class="user">${esc(state.me.name)}<small>${roleName(state.me.role)}</small></span>${icon('ChevronDown',16)}</button>
+        <div id="account" class="popup" hidden><strong>${esc(state.me.name)}</strong><small>${esc(state.me.dept)} · ${roleName(state.me.role)}</small>
           ${btn('password','Ubah Kode Akses','KeyRound')}${btn('logout','Keluar','LogOut','dangerText')}</div></div>
       </div>
     </header>
@@ -167,8 +199,8 @@ function shell() {
   counters()
 }
 function counters() {
-  const n=(isAdmin() || state.me.role==='supervisor'?pending():inbox()).length
-  $('#counter').textContent=n||''
+  const n=(isAdmin() || !has('receive')?pending():inbox()).length
+  if($('#counter')) $('#counter').textContent=n||''
   $('.bell i').hidden=!(inbox().length || (isAdmin() && n) || state.moves.some(m=>m.sender===state.me.id && m.state==='Ditolak' && state.docs.find(d=>d.id===m.doc)?.status===stages[6]))
 }
 function hidePopups() {document.querySelectorAll('.popup').forEach(p=>p.hidden=true)}
@@ -192,7 +224,13 @@ async function refresh() {
   const latest=await api('/state')
   if(!state) return
   if(latest.me.id!==prev.id || latest.me.role!==prev.role) return init()
+  const ownRoleChanged=roleById(prev.role)?.version!==latest.roles.find(r=>r.id===prev.role)?.version
+  const rolesChanged=JSON.stringify(state.roles)!==JSON.stringify(latest.roles)
   state=latest
+  if(ownRoleChanged || (rolesChanged && page==='pengguna' && !modal.open)) {
+    shell()
+    return navigate(page,filters)
+  }
   if(page==='audit') audit=await api('/audit')
   if(state.me.name!==prev.name || state.me.dept!==prev.dept) shell()
   $('#network').hidden=true
@@ -201,18 +239,18 @@ async function refresh() {
     $('[data-act="tab"][data-id="pending"]').textContent='Menunggu ('+pending().length+')'
     $('[data-act="tab"][data-id="in"]').textContent='Perlu Saya Konfirmasi ('+inbox().length+')'
   }
-  if(page==='dashboard' || !$('#main').children.length) render()
+  if(page==='dashboard' || page==='peran' || !$('#main').children.length) render()
   else if(page!=='pengaturan') renderTable()
   if(modal.open && openDoc && $('#code')?.dataset.id===openDoc) {
     const current=state.docs.find(d=>d.id===Number(openDoc))
-    if(!current && !isAdmin()) modal.close()
+    if(!current && !has('audit')) modal.close()
     else if(current && current.updated!==Number($('#code').dataset.updated)) await detail(Number(openDoc))
   }
   if(modal.open && openMove && $('.receipt')?.dataset.id===openMove) receipt(Number(openMove))
 }
 async function navigate(key,extra={}) {
   if(!state) return
-  if(!Object.hasOwn(pages,key) || (!isAdmin() && ['pengguna','pengaturan','audit'].includes(key))) key='dashboard'
+  if(!Object.hasOwn(pages,key) || !allowedPage(key)) key='dashboard'
   modal.close()
   hidePopups()
   document.body.classList.remove('open')
@@ -220,7 +258,7 @@ async function navigate(key,extra={}) {
   filters={q:'',status:'',type:'',start:'',end:'',tab:page==='serah'?'pending':'docs',p:1,...extra}
   history.replaceState(null,'','#'+page)
   $('#query').value=''
-  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.dataset.page===page || (page==='audit' && a.dataset.page==='pengaturan')))
+  document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('active',a.dataset.page===page || (page==='audit' && has('settings') && a.dataset.page==='pengaturan')))
   document.title=pages[page][0]+' · Endorsa'
   if(page==='audit') audit=await api('/audit')
   window.scrollTo(0,0)
@@ -230,15 +268,18 @@ function render() {
   const add=btn('add','Tambah Dokumen','Plus','primary')
   const actions=({
     dashboard:canAdd()?add:'',dokumen:canAdd()?add:'',monitoring:btn('refresh','Perbarui','RefreshCw'),
-    serah:state.me.role==='supervisor'?'':btn('move','Serah Terima Baru','Plus','primary'),
-    pengguna:btn('user','Tambah Pengguna','UserPlus','primary'),pengaturan:btn('audit','Log Aktivitas','History'),
-    audit:btn('settings','Pengaturan','Settings'),riwayat:btn('export','Unduh CSV','Download'),
+    serah:!has('send')?'':btn('move','Serah Terima Baru','Plus','primary'),
+    peran:btn('role','Tambah Peran','Plus','primary'),
+    pengguna:state.roles.some(mayAssign)?btn('user','Tambah Pengguna','UserPlus','primary'):'',
+    pengaturan:has('audit')?btn('audit','Log Aktivitas','History'):'',
+    audit:has('settings')?btn('settings','Pengaturan','Settings'):'',riwayat:btn('export','Unduh CSV','Download'),
     laporan:btn('export','Ekspor CSV','Download','primary')
   })[page]
   $('#main').innerHTML=`<div class="pageHead"><div><h1>${pages[page][0]}</h1><p>${pages[page][2]}</p></div><div>${actions}</div></div>`+
-    (page==='dashboard'?dashboard():page==='pengaturan'?settingsForm():listing())
+    (page==='dashboard'?(has('view')?dashboard():`<section class="card empty">${icon('LockKeyhole',30)}<b>Akses dokumen belum aktif</b><span>Hubungi administrator untuk meminta akses dokumen.</span></section>`):
+      page==='peran'?roleList():page==='pengaturan'?settingsForm():listing())
   if(page==='dashboard') resize()
-  else if(page!=='pengaturan') renderTable()
+  else if(!['pengaturan','peran'].includes(page)) renderTable()
 }
 
 
@@ -351,16 +392,16 @@ function listing() {
       <label class="searchField">${icon('Search',17)}<input type="search" aria-label="${q}" placeholder="${q}" value="${esc(filters.q)}" data-filter="q"></label>
       ${kind==='docs' || page==='laporan'?select('type','Semua Jenis',documentTypes()):''}
       ${kind==='docs' || kind==='moves' && !['pending','in'].includes(filters.tab)?select('status','Semua Status',statuses):''}
-      ${page==='pengguna'?select('role','Semua Peran',Object.entries(roles)):''}
+      ${page==='pengguna'?select('role','Semua Peran',roleOptions(state.roles)):''}
       ${page==='laporan' || page==='riwayat'?`<div class="dates"><input type="date" title="Mulai" aria-label="Mulai" data-filter="start" value="${filters.start}">–<input type="date" aria-label="Sampai" title="Sampai" data-filter="end" value="${filters.end}"></div>`:''}
       ${small('reset','RotateCcw','Atur ulang filter')}
     </div>
     ${filters.group?`<button class="filterTag" data-act="reset">${filters.group} ${icon('X',14)}</button>`:''}
     <div id="records"></div></section>`
 }
-function filtered() {
+function filtered(source=state) {
   const kind=listKind(),f=filters,q=f.q.trim().toLowerCase()
-  const data=({users:state.users,docs:state.docs,moves:state.moves,audit})[kind]
+  const data=({users:source.users,docs:source.docs,moves:source.moves,audit})[kind]
   return data.filter(r=>{
     if(kind==='users') return (!f.role || r.role===f.role) && (r.name+' '+r.username+' '+r.dept).toLowerCase().includes(q)
     if(kind==='audit') return [r.person,r.action,r.code,r.info].join(' ').toLowerCase().includes(q)
@@ -381,7 +422,10 @@ function renderTable() {
   const index=(filters.p-1)*n,rows=all.slice(index,index+n)
   let html
   if(kind==='moves') html=moveTable(rows)
-  else if(kind==='users') html=table(['Nama','Username','Peran','Bagian','Status',''],rows.map(u=>`<tr data-act="user" data-id="${u.id}"><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${roles[u.role]}</td><td>${esc(u.dept)}</td><td>${badge(u.active?'Aktif':'Nonaktif')}</td><td>${small('user','Pencil','Edit akun',u.id)}</td></tr>`))
+  else if(kind==='users') html=table(['Nama','Username','Peran','Bagian','Status',''],rows.map(u=>{
+    const edit=mayAssign(roleById(u.role))
+    return `<tr ${edit?'data-act="user" data-id="'+u.id+'"':''}><td>${esc(u.name)}</td><td>${esc(u.username)}</td><td>${roleName(u.role)}</td><td>${esc(u.dept)}</td><td>${badge(u.active?'Aktif':'Nonaktif')}</td><td>${edit?small('user','Pencil','Edit akun',u.id):icon('LockKeyhole',16)}</td></tr>`
+  }))
   else if(kind==='audit') html=table(['Waktu','Petugas','Aktivitas','Dokumen','Keterangan'],rows.map(e=>`<tr><td>${stamp(e.at)}</td><td>${esc(e.person)}</td><td>${esc(e.action)}</td><td>${e.doc?btn('detail',e.code,null,'link',e.doc):'—'}</td><td class="wrap">${esc(e.info||'—')}</td></tr>`))
   else {
     const monitoring=page==='monitoring'
@@ -408,10 +452,42 @@ function settingsForm() {
     `<label class="full">Jenis dokumen · satu jenis per baris<textarea name="types" required maxlength="2000" rows="6">${esc(state.settings.types)}</textarea></label>`,
     'Simpan Pengaturan')}</section>`
 }
+function roleList() {
+  return `<section class="card roleList" aria-label="Daftar peran">
+    <div class="roleIntro">${icon('Users',20)}<b>${state.roles.length} peran</b><span>Pilih peran untuk setiap akun di menu <a href="#pengguna">Pengguna</a>.</span></div>
+    ${state.roles.map(r=>{
+      const total=state.users.filter(u=>u.role===r.id).length
+      const labels=Object.keys(permissionLabels).filter(k=>r.permissions.includes(k))
+      return `<article class="roleRow">
+        <div class="roleTitle"><span class="roleIcon">${icon(r.id==='admin'?'ShieldCheck':'UserRoundCheck',21)}</span>
+          <div><h2>${esc(r.name)}</h2><small>${total} pengguna</small></div>
+        </div>
+        <div class="roleSummary">${r.id==='admin'?`<span class="protected">${icon('LockKeyhole',14)} Akses administrator</span>`:
+          labels.map(k=>`<span>${permissionLabels[k]}</span>`).join('')||'<small>Belum ada hak akses</small>'}</div>
+        ${btn('role','Edit','Pencil','',r.id)}
+      </article>`
+    }).join('')}</section>`
+}
+function roleForm(id) {
+  if(!isAdmin()) return
+  const r=roleById(id),fixed=id==='admin'
+  const total=state.users.filter(u=>u.role===id).length
+  const name=input('name','Nama peran',r?.name,'required maxlength="50" autofocus placeholder="Contoh: Kepala Bidang"','full')
+  const help=fixed?'Nama bisa diganti. Hak administrator dan pengelolaan peran tetap dilindungi.':
+    total?`Perubahan berlaku untuk ${total} pengguna yang memakai peran ini.`:'Centang izin yang diperlukan. Tanpa izin, pengguna hanya bisa masuk dan mengubah kode akses.'
+  const fields=permissionGroups.map(([title,items])=>`<fieldset class="full roleGroup"><legend>${title}</legend><div>
+    ${items.map(([key,label,desc])=>`<label class="check">
+      <input type="checkbox" name="permissions" value="${key}" ${r?.permissions.includes(key)?'checked':''} ${fixed?'disabled':''}>
+      <span>${label}${desc?`<small>${desc}</small>`:''}</span></label>`).join('')}
+    </div></fieldset>`).join('')
+  show(id?'Edit Peran':'Tambah Peran',form('role',name+`<p class="full roleInfo">${icon(fixed?'LockKeyhole':'Info',17)}${help}</p>`+fields,'Simpan Peran',id,r?.version||''),true)
+}
 function userForm(id) {
   const u=state.users.find(u=>u.id===id)||{}
+  const choices=state.roles.filter(mayAssign)
+  if(!choices.length || (id && !choices.some(r=>r.id===u.role))) return toast('Akun ini dilindungi.',true)
   const fields=input('name','Nama lengkap',u.name,'required maxlength="100"')+input('username','Username',u.username,'required pattern="[a-zA-Z0-9._\\-]{3,32}" title="3–32 huruf, angka, titik, garis bawah atau tanda hubung" autocomplete="off"')+
-    selectField('role','Peran',Object.entries(roles),u.role||'bagian')+input('dept','Bagian',u.dept,'required maxlength="60" list="depts"')+
+    selectField('role','Peran',[['','Pilih peran'],...roleOptions(choices)],u.role||'')+input('dept','Bagian',u.dept,'required maxlength="60" list="depts"')+
     `<datalist id="depts">${options([...new Set(state.users.map(x=>x.dept))])}</datalist>
     <label class="full">Kode akses ${id?'baru (opsional)':''}${password('password','Minimal 8 karakter',(id?'':'required ')+'minlength="8"')}</label>
     <label class="check full"><input type="checkbox" name="active" ${!id || u.active?'checked':''}> Akun aktif</label>`
@@ -432,9 +508,10 @@ async function detail(id) {
   const pendingMove=state.moves.find(m=>m.doc===d.id && m.state==='Menunggu')
   const actions=[]
   if(!d.deleted) {
-    if(isAdmin() && !pendingMove) actions.push(small('delete','Trash2','Hapus dokumen',id,'dangerText'))
-    if(!pendingMove && (isAdmin() || (d.creator===state.me.id && state.me.role==='loket'))) actions.push(btn('edit','Edit','Pencil','',id))
-    if(canSend(d)) actions.push(btn('status','Ubah Status','Activity','',id),btn('move','Serahkan','Send','primary',id))
+    if(has('delete') && !pendingMove) actions.push(small('delete','Trash2','Hapus dokumen',id,'dangerText'))
+    if(!pendingMove && has('edit') && (has('all_docs') || d.creator===state.me.id)) actions.push(btn('edit','Edit','Pencil','',id))
+    if(has('status') && canHandle(d)) actions.push(btn('status','Ubah Status','Activity','',id))
+    if(canSend(d)) actions.push(btn('move','Serahkan','Send','primary',id))
     if(pendingMove) actions.push(btn('receipt',pendingMove.recipient===state.me.id?'Konfirmasi Penerimaan':'Lihat Penyerahan','ArrowLeftRight','primary',pendingMove.id))
   }
   show('Detail Dokumen',`<div class="modalBody">${heading(d)}${d.deleted?'<p>Dokumen telah dihapus.</p>':''}
@@ -453,7 +530,7 @@ function moveForm(id) {
   const available=state.docs.filter(canSend)
   const d=available.find(d=>d.id===id)
   if(!available.length) return show('Serah Terima Baru','<div class="modalBody"><p>Tidak ada dokumen aktif yang dapat Anda serahkan saat ini.</p></div>')
-  const fields=`<div class="full choose">${selectField('doc','Dokumen',[['','Pilih dokumen'],...available.map(d=>[d.id,d.code+' · '+d.name])],id)}${small('scanMove','ScanQrCode','Pindai QR dokumen')}</div>
+  const fields=`<div class="full choose">${selectField('doc','Dokumen',[['','Pilih dokumen'],...available.map(d=>[d.id,d.code+' · '+d.name])],id)}${has('scan')?small('scanMove','ScanQrCode','Pindai QR dokumen'):''}</div>
     <div id="from" class="props full"></div>
     <label class="full">Penerima dan bagian tujuan<select name="recipient" required></select></label>${note('note','Keterangan penyerahan (opsional)')}`
   show('Serah Terima Baru',form('move',fields,'Kirim Permintaan',d?.id,d?.updated))
@@ -464,19 +541,19 @@ function updateRecipient() {
   const d=state.docs.find(d=>d.id===Number(el.elements.doc.value))
   el.dataset.updated=d?.updated||''
   $('#from').innerHTML=prop('Yang menyerahkan',state.me.name)+prop('Bagian asal',d?.location)
-  const users=state.users.filter(u=>u.active && ['loket','bagian'].includes(u.role) && u.id!==state.me.id && u.dept.toLowerCase()!==d?.location.toLowerCase())
+  const users=state.users.filter(u=>u.active && has('receive',u.role) && u.id!==state.me.id && u.dept.toLowerCase()!==d?.location.toLowerCase())
   el.elements.recipient.innerHTML=options([['',users.length?'Pilih penerima':'Tidak ada penerima di bagian lain'],...users.map(u=>[u.id,u.name+' · '+u.dept])])
 }
 function receipt(id) {
   const m=state.moves.find(m=>m.id===id)
   if(!m) throw Error('Muat ulang untuk melihat serah terima ini.')
-  const canConfirm=m.state==='Menunggu' && m.recipient===state.me.id
+  const canConfirm=has('receive') && m.state==='Menunggu' && m.recipient===state.me.id
   const info=`<div class="modalBody receipt" data-id="${m.id}"><small>${esc(state.settings.org)} · ST-${String(m.id).padStart(5,'0')}</small>${heading(m)}
     <div class="props">${prop('Bagian asal',m.origin)}${prop('Bagian tujuan',m.dest)}
     ${prop('Diserahkan oleh',m.fromName)}${prop('Penerima',m.toName)}
     ${prop('Waktu penyerahan',stamp(m.sent))}${prop('Waktu konfirmasi',m.answered&&stamp(m.answered))}
     ${prop('Keterangan penyerahan',m.note,true)}${m.answered?prop(m.state==='Ditolak'?'Alasan penolakan':'Catatan penerimaan',m.reply,true):''}</div></div>`
-  const actions=`<div class="foot">${!m.deleted || isAdmin()?btn('detail','Detail Dokumen','FileText','',m.doc):''}${small('print','Printer','Cetak bukti')}${canConfirm?btn('reject','Tolak',null,'dangerText',id)+btn('accept','Terima','Check','primary',id):''}</div>`
+  const actions=`<div class="foot">${!m.deleted || has('audit')?btn('detail','Detail Dokumen','FileText','',m.doc):''}${small('print','Printer','Cetak bukti')}${canConfirm?btn('reject','Tolak',null,'dangerText',id)+btn('accept','Terima','Check','primary',id):''}</div>`
   show('Bukti Serah Terima',info+actions)
 }
 function confirmMove(id,yes) {
@@ -557,8 +634,11 @@ function download(url,name) {
   a.download=name
   a.click()
 }
-function exportCSV() {
-  const rows=filtered()
+async function exportCSV() {
+  if(page!=='laporan' || !has('report')) return
+  const source=await api('/report')
+  if(page!=='laporan' || !state || !has('report')) return
+  const rows=filtered(source)
   if(!rows.length) return toast('Tidak ada data untuk diunduh.',true)
   const moves=listKind()==='moves'
   const grid=moves?[['Kode','Pemohon','Asal','Tujuan','Pengirim','Penerima','Waktu Penyerahan','Status','Waktu Konfirmasi','Keterangan','Balasan'],
@@ -583,11 +663,16 @@ async function submit(f) {
     return init()
   }
   if(name==='scan') return readCode(b.code)
-  if(updated) b.updated=Number(updated)
+  if(updated && name!=='role') b.updated=Number(updated)
   const urls={
+    role:'/roles'+(id?'/'+id:''),
     document:'/docs'+(id?'/'+id+'/edit':''),user:'/users'+(id?'/'+id:''),settings:'/settings',
     move:'/docs/'+b.doc+'/move',delete:'/docs/'+id+'/delete',status:'/docs/'+id+'/status',
     accept:'/moves/'+id,reject:'/moves/'+id,password:'/password'
+  }
+  if(name==='role'){
+    b.permissions=id==='admin'?roleById(id).permissions:new FormData(f).getAll('permissions')
+    b.version=Number(updated)
   }
   if(name==='user') b.active=f.elements.active.checked
   if(['accept','reject'].includes(name)) b.accept=name==='accept'
@@ -601,7 +686,7 @@ async function submit(f) {
   if(name==='document' || name==='status') await detail(result.id)
   if(name==='move') receipt(state.moves.find(m=>m.doc===result.id).id)
   if(name==='accept' || name==='reject') receipt(Number(id))
-  toast(({document:id?'Perubahan disimpan.':'Dokumen terdaftar. Kode QR siap diunduh.',move:'Permintaan konfirmasi dikirim.',accept:'Penerimaan dikonfirmasi.',reject:'Penolakan tercatat.',delete:'Dokumen dihapus. Riwayat tetap tersimpan.'})[name]||'Perubahan disimpan.')
+  toast(({role:id?'Peran diperbarui.':'Peran ditambahkan. Pilih peran di menu Pengguna.',document:id?'Perubahan disimpan.':'Dokumen terdaftar. Kode QR siap diunduh.',move:'Permintaan konfirmasi dikirim.',accept:'Penerimaan dikonfirmasi.',reject:'Penolakan tercatat.',delete:'Dokumen dihapus. Riwayat tetap tersimpan.'})[name]||'Perubahan disimpan.')
 }
 async function act(a,key,el) {
   const id=Number(key)
@@ -632,6 +717,7 @@ async function act(a,key,el) {
     }
     case 'password':return show('Ubah Kode Akses',form('password',`<label class="full">Kode akses lama${password('current')}</label><label class="full">Kode akses baru${password('password','Minimal 8 karakter','required minlength="8"')}</label>`,'Simpan Kode Akses'))
     case 'allResults':return navigate('dokumen',{q:$('#query').value})
+    case 'role':return roleForm(key)
     case 'user':return userForm(id)
     case 'audit':return navigate('audit')
     case 'settings':return navigate('pengaturan')
@@ -692,6 +778,11 @@ document.addEventListener('input',e=>{
 })
 document.addEventListener('change',e=>{
   const el=e.target
+  if(el.name==='permissions'){
+    const boxes=el.form.querySelectorAll('[name="permissions"]')
+    if(el.checked && needsView(el.value)) el.form.querySelector('[value="view"]').checked=true
+    if(!el.checked && el.value==='view') for(const box of boxes) if(needsView(box.value)) box.checked=false
+  }
   if(el.id==='range') {range=Number(el.value);drawChart()}
   if(el.name==='doc') updateRecipient()
   if(el.name==='status') el.form.elements.note.required=el.value===stages[6]

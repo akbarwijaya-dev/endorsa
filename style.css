@@ -415,6 +415,47 @@ dialog::backdrop{background:#0b1a3766;backdrop-filter:blur(3px)}
   .recent .tableWrap tbody tr td:last-child{bottom:25px;right:6px}
   .recent .tableWrap tbody tr td:nth-child(5){padding-right:0}
 }
+.roleIntro,.roleTitle,.roleIcon,.roleSummary,.roleSummary span,.roleInfo{display:flex;align-items:center}
+.roleIntro{padding:20px 23px;gap:10px;color:var(--blue);font-size:14px}
+.roleIntro b{color:#243650;font-size:15px;white-space:nowrap}
+.roleIntro span{margin-left:auto;font-size:13px;color:var(--muted)}
+.roleIntro a{color:var(--blue);font-weight:600}
+.roleRow{border-top:1px solid var(--line);padding:23px;display:grid;grid-template-columns:minmax(176px,24%) 1fr auto;gap:22px;align-items:center}
+.roleTitle{gap:13px;min-width:0}
+.roleTitle h2{overflow-wrap:anywhere;font-size:15px;letter-spacing:-.25px}
+.roleTitle small{margin-top:4px}
+.roleIcon{background:#edf3ff;color:#245deb;justify-content:center;border-radius:12px;flex:0 0 42px;height:42px}
+.roleRow:first-of-type .roleIcon,.roleSummary .protected{background:#f1eeff;color:#6547c9}
+.roleSummary{gap:6px;flex-wrap:wrap}
+.roleSummary span{background:#f2f6fc;border-radius:6px;padding:6px 9px;font-size:11.5px;color:#415678;font-weight:550;line-height:1.35;gap:6px}
+.roleRow>.btn{min-height:35px;padding-inline:12px;color:var(--blue)}
+.roleInfo{padding:11px 13px;background:#eef5ff;border-radius:9px;gap:9px;color:#31588d;font-size:13px}
+.roleInfo svg,.roleGroup input{flex-shrink:0}
+.roleGroup{padding:0;margin:0;border:0}
+.roleGroup legend{font-size:14px;font-weight:680;padding:0;margin-bottom:9px}
+.roleGroup>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
+.roleGroup .check{align-items:flex-start;cursor:pointer;padding:9px 10px;border-radius:8px;border:1px solid var(--line);font-weight:560;line-height:1.35}
+.roleGroup .check:has(:checked){background:#f3f7ff;border-color:#c6d9ff;color:#194fc7}
+.roleGroup .check:has(:disabled){cursor:default}
+.roleGroup .check:hover:has(:enabled){border-color:#86aaf7}
+.roleGroup small{font-size:11.5px;margin-top:3px;line-height:1.4;color:#566680}
+.roleGroup input[type=checkbox]{margin-top:1px}
+.user small{overflow:hidden;text-overflow:ellipsis}
+form[data-form=role] .fields{gap:14px}
+form[data-form=role] .foot{z-index:1}
+@media(max-width:760px){
+  .roleIntro{padding:16px;flex-wrap:wrap;gap:7px}
+  .roleIntro span{margin:0;width:100%;font-size:12px;line-height:1.5}
+  .roleRow{grid-template-columns:minmax(0,1fr) auto;gap:13px;padding:16px}
+  .roleSummary{grid-area:2/1/3/-1}
+  .roleSummary span{font-size:11px}
+  .roleTitle{gap:10px}
+  .roleIcon{flex-basis:36px;height:36px}
+}
+@media(max-width:600px){
+  .roleGroup>div{grid-template-columns:1fr}
+  .pageHead:has([data-act=role]) h1{font-size:21px}
+}
 @media print{
   #app,#toast,.modalHead button,.foot,.modalBody button{display:none!important}
   body:has(dialog[open]),dialog[open]{position:static;overflow:visible;max-height:none;height:auto;background:white;width:100%;max-width:none;box-shadow:none}
